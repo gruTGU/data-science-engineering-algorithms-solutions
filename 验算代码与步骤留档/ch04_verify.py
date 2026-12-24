@@ -36,21 +36,40 @@ def solve_ch04():
     }
 
     # =========================================================
-    # 第 2 题：分组 n 位内存（k 组，每组 n/k 位）对比
+    # 第 2 题：分组 n 位内存（k 组，每组 n/k 位）vs 标准布隆过滤器精确假阳性概率
+    # 使用第二类斯特林数 + 容斥原理计算标准 BF 的真实精确误判率 E[(Z/n)^k]
     # =========================================================
+    def exact_std_bloom(n_val, m_val, k_val):
+        # S(k, j): k 个查询位置映入 j 个互异槽位
+        st = [1] + [0] * k_val
+        for _ in range(k_val):
+            st = [0] + [j * st[j] + st[j - 1] for j in range(1, k_val + 1)]
+        numer = 0
+        for j in range(1, k_val + 1):
+            hit = sum(((-1) ** i) * math.comb(j, i) * ((n_val - i) ** (k_val * m_val)) for i in range(j + 1))
+            numer += math.perm(n_val, j) * st[j] * hit
+        return Fraction(numer, n_val ** (k_val * m_val + k_val))
+
+    # 小规模穷举验证：n=4, m=1, k=2 -> 52/256 = 13/64 > (1 - 9/16)^2 = 49/256
+    assert exact_std_bloom(4, 1, 2) == Fraction(13, 64)
+
     n_bits, m_elem, k_grp = 8000, 1000, 4
-    p_std_exact = (1.0 - (1.0 - 1.0 / n_bits) ** (k_grp * m_elem)) ** k_grp
+    p_std_jensen_lower = (1.0 - (1.0 - 1.0 / n_bits) ** (k_grp * m_elem)) ** k_grp
+    p_std_exact = float(exact_std_bloom(n_bits, m_elem, k_grp))
     p_part_exact = (1.0 - (1.0 - k_grp / n_bits) ** m_elem) ** k_grp
+    p_same_offset = 1.0 - (1.0 - k_grp / n_bits) ** m_elem
     p_asymp = (1.0 - math.exp(-k_grp * m_elem / n_bits)) ** k_grp
-    # 严谨不等式：因 1 - k/n < (1 - 1/n)^k (伯努利不等式反向)，故 (1 - k/n)^m < (1 - 1/n)^{km}，
-    # 从而每组满置概率略高于标准 BF，即 p_part_exact > p_std_exact，且大 n 下均渐近趋同于 p_asymp
-    assert p_part_exact > p_std_exact
+    # 严格序链：大样本渐近近似 < 标准 BF 的 Jensen 独立下界 < 标准 BF 真实精确值 < 分区 BF 精确值 < 同偏移退化
+    assert p_asymp < p_std_jensen_lower < p_std_exact < p_part_exact < p_same_offset
     assert abs(p_part_exact - p_asymp) < 1e-3
     results["Q2"] = {
         "demo_n": n_bits, "demo_m": m_elem, "demo_k": k_grp,
+        "p_std_jensen_lower": round(p_std_jensen_lower, 6),
         "p_std_exact": round(p_std_exact, 6),
         "p_partitioned_exact": round(p_part_exact, 6),
         "p_asymptotic": round(p_asymp, 6),
+        "p_same_offset": round(p_same_offset, 6),
+        "mini_exact_4_1_2": str(exact_std_bloom(4, 1, 2)),
     }
 
     # =========================================================
@@ -210,7 +229,10 @@ def solve_ch04():
             "t_ln2": round(t_ln2, 4),
             "t_book_approx": round(t_book, 4),
         }
-    results["Q12"] = {"s": s_vals, "curves": scurve}
+    # 校验 s = 0.9, r = 5, b = 20 漏报率 (1 - 0.9^5)^20 ≈ 1.759e-8
+    miss_09 = (1.0 - 0.9 ** 5) ** 20
+    assert abs(miss_09 - 1.759098786e-8) < 1e-13
+    results["Q12"] = {"s": s_vals, "curves": scurve, "miss_r5_b20_s09": miss_09}
 
     return results
 

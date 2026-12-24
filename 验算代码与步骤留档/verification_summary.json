@@ -328,9 +328,12 @@
       "demo_n": 8000,
       "demo_m": 1000,
       "demo_k": 4,
-      "p_std_exact": 0.023973,
+      "p_std_jensen_lower": 0.023973,
+      "p_std_exact": 0.02398,
       "p_partitioned_exact": 0.023987,
-      "p_asymptotic": 0.023969
+      "p_asymptotic": 0.023969,
+      "p_same_offset": 0.393545,
+      "mini_exact_4_1_2": "13/64"
     },
     "Q5": {
       "J12": "1/3",
@@ -542,7 +545,8 @@
           "t_ln2": 0.4707,
           "t_book_approx": 0.5065
         }
-      }
+      },
+      "miss_r5_b20_s09": 1.7590987863524756e-08
     }
   },
   "ch05": {
@@ -2056,7 +2060,7 @@
       ]
     },
     "Q3_Q6_grad_check": {
-      "max_fd_error": "< 1e-8",
+      "max_fd_error_split_reg": "< 1e-8",
       "non_joint_convex_counterexample": [
         0.0,
         0.0,
@@ -2068,7 +2072,16 @@
       "loss_after_10": 3.9582,
       "loss_after_40": 1.4567,
       "monotone_non_increasing": true,
-      "aux_matrix_psd_verified": true
+      "aux_matrix_psd_verified": true,
+      "sync_counterexample_losses": [
+        2.0,
+        8.0,
+        0.0
+      ],
+      "positive_kkt_saddle_losses": [
+        2.0,
+        1.9207999999999994
+      ]
     },
     "Q8_LinReg": {
       "w_mle": [

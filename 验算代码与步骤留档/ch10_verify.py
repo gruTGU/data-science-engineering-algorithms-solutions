@@ -97,61 +97,90 @@ def solve_ch10():
         reg = lam * (np.sum(P_ ** 2) + np.sum(Q_ ** 2) + np.sum(b_ ** 2) + np.sum(d_ ** 2))
         return 0.5 * (loss + reg)
 
-    # 解析梯度 vs 中心差分梯度
+    # 检验全部 4 组参数 (P, Q, b, d) 的中心差分梯度，并检验按观测频次分摊 (lam/n_u, lam/m_i)
+    # 才能使全部观测单样本梯度之和精确还原原全局目标梯度（不分摊则会改变优化目标）
     eps_fd = 1e-6
-    for u in range(U_sz):
-        for j in range(K_dim):
-            analytic = -sum((R[u, i] - mu_r - b[u] - d[i] - P[u] @ Q[:, i]) * Q[j, i] for uu, i in obs_pairs if uu == u) + lam * P[u, j]
-            P_p, P_m = P.copy(), P.copy()
-            P_p[u, j] += eps_fd
-            P_m[u, j] -= eps_fd
-            num_grad = (obj_biased(P_p, Q, b, d) - obj_biased(P_m, Q, b, d)) / (2 * eps_fd)
-            assert abs(analytic - num_grad) < 1e-8
+    params_list = [P, Q, b, d]
+    fd_grads = [np.zeros_like(arr) for arr in params_list]
+    for arr, g_arr in zip(params_list, fd_grads):
+        for idx in np.ndindex(arr.shape):
+            old = arr[idx]
+            arr[idx] = old + eps_fd
+            val_p = obj_biased(P, Q, b, d)
+            arr[idx] = old - eps_fd
+            val_m = obj_biased(P, Q, b, d)
+            arr[idx] = old
+            g_arr[idx] = (val_p - val_m) / (2.0 * eps_fd)
 
-    for u in range(U_sz):
-        analytic_b = -sum((R[u, i] - mu_r - b[u] - d[i] - P[u] @ Q[:, i]) for uu, i in obs_pairs if uu == u) + lam * b[u]
-        b_p, b_m = b.copy(), b.copy()
-        b_p[u] += eps_fd
-        b_m[u] -= eps_fd
-        num_grad_b = (obj_biased(P, Q, b_p, d) - obj_biased(P, Q, b_m, d)) / (2 * eps_fd)
-        assert abs(analytic_b - num_grad_b) < 1e-8
+    n_u = np.array([sum(1 for uu, _ in obs_pairs if uu == u) for u in range(U_sz)])
+    m_i = np.array([sum(1 for _, ii in obs_pairs if ii == i) for i in range(V_sz)])
+    for split in (True, False):
+        accum = [np.zeros_like(arr) for arr in params_list]
+        for u, i in obs_pairs:
+            e_ui = R[u, i] - mu_r - b[u] - d[i] - P[u] @ Q[:, i]
+            reg_u = lam / n_u[u] if split else lam
+            reg_i = lam / m_i[i] if split else lam
+            accum[0][u] += -e_ui * Q[:, i] + reg_u * P[u]
+            accum[1][:, i] += -e_ui * P[u] + reg_i * Q[:, i]
+            accum[2][u] += -e_ui + reg_u * b[u]
+            accum[3][i] += -e_ui + reg_i * d[i]
+        max_diff = max(float(np.max(np.abs(a - b_arr))) for a, b_arr in zip(fd_grads, accum))
+        if split:
+            assert max_diff < 1e-8
+        else:
+            assert max_diff > 1e-2
 
-    # 验证单样本 (u, i) SGD 梯度期望等于全样本批量梯度除以 |K|（或等价无偏方向）
-    results["Q3_Q6_grad_check"] = {"max_fd_error": "< 1e-8", "non_joint_convex_counterexample": [j_A, j_B, j_M]}
+    results["Q3_Q6_grad_check"] = {"max_fd_error_split_reg": "< 1e-8", "non_joint_convex_counterexample": [j_A, j_B, j_M]}
 
     # =========================================================
-    # 第 7 题：非负矩阵分解 NMF (Lee & Seung 乘法更新规则单调收敛 & 辅助函数半正定性)
+    # 第 7 题：非负矩阵分解 NMF (交替更新单调下降 vs 同步更新失败反例 & 严格正 KKT 鞍点反例)
     # 教材记号 V ≈ W H^T，其中 V in R_+^{n x m}, W in R_+^{n x K}, H in R_+^{m x K}
     # =========================================================
     V_nmf = np.abs(rng.uniform(0.5, 5.0, size=(6, 5)))
     W_nmf = np.abs(rng.uniform(0.2, 1.0, size=(6, 3)))
     H_nmf = np.abs(rng.uniform(0.2, 1.0, size=(5, 3)))
-    eps_nmf = 1e-9
 
     losses_nmf = [0.5 * float(np.sum((V_nmf - W_nmf @ H_nmf.T) ** 2))]
     for _ in range(40):
-        # 检验精确 Lee-Seung 辅助函数矩阵 K(h) - W^T W >= 0 （针对 H 的任意第 j 行，当 h0 > 0 时）
+        # 检验精确 Lee-Seung 辅助函数矩阵 K(h) - W^T W >= 0
         WtW = W_nmf.T @ W_nmf
         h0 = H_nmf[0]
         if np.all(h0 > 1e-12):
             K_h0 = np.diag((WtW @ h0) / h0)
             assert np.all(np.linalg.eigvalsh(K_h0 - WtW) >= -1e-11)
 
-        # 更新 H (按教材式 10.19 修正分母下标 jk):
-        # h_{jk} <- h_{jk} * (V^T W)_{jk} / ((H W^T W)_{jk} + eps)
-        num_H = V_nmf.T @ W_nmf
-        den_H = H_nmf @ (W_nmf.T @ W_nmf) + eps_nmf
-        H_nmf = H_nmf * (num_H / den_H)
-
-        # 更新 W (按教材式 10.19 修正分母下标 ik):
-        # w_{ik} <- w_{ik} * (V H)_{ik} / ((W H^T H)_{ik} + eps)
-        num_W = V_nmf @ H_nmf
-        den_W = W_nmf @ (H_nmf.T @ H_nmf) + eps_nmf
-        W_nmf = W_nmf * (num_W / den_W)
+        # 精确交替更新 H -> W (不加 eps 以严格检验辅助函数不等式)
+        H_nmf = H_nmf * ((V_nmf.T @ W_nmf) / (H_nmf @ (W_nmf.T @ W_nmf)))
+        W_nmf = W_nmf * ((V_nmf @ H_nmf) / (W_nmf @ (H_nmf.T @ H_nmf)))
 
         loss_cur = 0.5 * float(np.sum((V_nmf - W_nmf @ H_nmf.T) ** 2))
         assert loss_cur <= losses_nmf[-1] + 1e-12
         losses_nmf.append(loss_cur)
+
+    # 反例 1：2x2 同步更新使损失从 2 暴增至 8，交替更新则直接降至 0
+    V_c1 = np.full((2, 2), 2.0)
+    W_c1 = np.ones((2, 1))
+    H_c1 = np.ones((2, 1))
+    loss_init_c1 = 0.5 * float(np.sum((V_c1 - W_c1 @ H_c1.T) ** 2))
+    H_c1_new = H_c1 * ((V_c1.T @ W_c1) / (H_c1 @ (W_c1.T @ W_c1)))
+    W_c1_sync = W_c1 * ((V_c1 @ H_c1) / (W_c1 @ (H_c1.T @ H_c1)))
+    W_c1_alt = W_c1 * ((V_c1 @ H_c1_new) / (W_c1 @ (H_c1_new.T @ H_c1_new)))
+    loss_sync_c1 = 0.5 * float(np.sum((V_c1 - W_c1_sync @ H_c1_new.T) ** 2))
+    loss_alt_c1 = 0.5 * float(np.sum((V_c1 - W_c1_alt @ H_c1_new.T) ** 2))
+    assert abs(loss_init_c1 - 2.0) < 1e-12
+    assert abs(loss_sync_c1 - 8.0) < 1e-12
+    assert abs(loss_alt_c1 - 0.0) < 1e-12
+
+    # 反例 2：严格正 KKT 不动点未必是局部极小点 (损失从 2.0 降至 1.9208)
+    u_kkt = np.array([1.0, -1.0, 0.0])
+    V_c2 = 2.0 * np.ones((3, 3)) + np.outer(u_kkt, u_kkt)
+    W_c2 = np.ones((3, 2))
+    H_c2 = np.ones((3, 2))
+    assert np.allclose((W_c2 @ H_c2.T - V_c2) @ H_c2, 0.0)
+    loss_kkt_0 = 0.5 * float(np.sum((V_c2 - W_c2 @ H_c2.T) ** 2))
+    pert = W_c2 + 0.1 * np.outer(u_kkt, np.array([1.0, -1.0]))
+    loss_kkt_pert = 0.5 * float(np.sum((V_c2 - pert @ pert.T) ** 2))
+    assert np.all(pert > 0) and abs(loss_kkt_pert - 1.9208) < 1e-12 and loss_kkt_pert < loss_kkt_0
 
     results["Q7_NMF"] = {
         "loss_initial": round(losses_nmf[0], 4),
@@ -159,6 +188,8 @@ def solve_ch10():
         "loss_after_40": round(losses_nmf[-1], 4),
         "monotone_non_increasing": True,
         "aux_matrix_psd_verified": True,
+        "sync_counterexample_losses": [loss_init_c1, loss_sync_c1, loss_alt_c1],
+        "positive_kkt_saddle_losses": [loss_kkt_0, loss_kkt_pert],
     }
 
     # =========================================================

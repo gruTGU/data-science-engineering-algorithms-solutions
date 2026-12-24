@@ -15,10 +15,14 @@ def solve_ch08():
     results = {}
 
     # =========================================================
-    # 第 1 题：lambda_1 = 2, lambda_2 = 1.7
+    # 第 1 题：lambda_1 = 2, lambda_2 = 1.7（含非对称矩阵左特征向量正交性与衰减因子验证）
     # =========================================================
     ratio1 = 1.7 / 2.0
     assert ratio1 == 0.85 < 1.0
+    A1_nonsym = np.array([[2.0, 0.3], [0.0, 1.7]])
+    # 若仅满足右特征向量 [1, 0]^T 与初值 [0, 1]^T 正交仍可收敛到 [1, 1]^T（因左特征向量 [1, 1]^T 与 [0, 1]^T 不正交）
+    assert np.allclose(A1_nonsym @ np.array([1.0, -1.0]), [1.7, -1.7])
+    assert np.allclose(np.linalg.matrix_power(A1_nonsym / 2.0, 86) @ np.array([0.0, 1.0]), [1.0 - 0.85 ** 86, 0.85 ** 86])
     results["Q1"] = {"convergence_ratio": ratio1, "iterations_for_1e_6": math.ceil(math.log(1e-6) / math.log(ratio1))}
 
     # =========================================================
@@ -128,7 +132,7 @@ def solve_ch08():
     }
 
     # =========================================================
-    # 第 5 题：降阶法（Hotelling deflation，定理 8.8）实测
+    # 第 5 题：降阶法（Hotelling deflation，定理 8.8）实测与位移条件验证
     # =========================================================
     vals4, vecs4 = np.linalg.eigh(A4_np)
     u1_4 = vecs4[:, 1]
@@ -140,6 +144,11 @@ def solve_ch08():
         u_d = v_d / np.linalg.norm(v_d)
     l2_def = float(u_d.T @ A4_def @ u_d)
     assert abs(l2_def - float(l2_4.evalf())) < 1e-8
+    # 秩一减 sigma * u1 * u1^T 时，sigma 须使 |lambda_1 - sigma| < |lambda_2|；若 sigma 过大（如 10）反而使 |5 - 10| = 5 占优
+    B_shift5 = np.diag([5.0 - 5.0, -3.0, 1.0])
+    B_shift10 = np.diag([5.0 - 10.0, -3.0, 1.0])
+    assert abs((np.linalg.matrix_power(B_shift5, 4) @ np.ones(3))[1]) > abs((np.linalg.matrix_power(B_shift5, 4) @ np.ones(3))[0])
+    assert abs((np.linalg.matrix_power(B_shift10, 4) @ np.ones(3))[0]) > abs((np.linalg.matrix_power(B_shift10, 4) @ np.ones(3))[1])
 
     # =========================================================
     # 第 6 题：式 (8.13) 矩阵 A = [[1,1,1],[1,2,3],[1,3,6]]

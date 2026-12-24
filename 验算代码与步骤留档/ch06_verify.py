@@ -90,30 +90,39 @@ def solve_ch06():
     def norm_pdf(x, mu, var):
         return (1.0 / np.sqrt(2.0 * np.pi * var)) * np.exp(-0.5 * ((x - mu) ** 2) / var)
 
-    def run_em(x, L=2, tied_var=False, max_iter=50):
+    def run_em(x, L=2, tied_var=False, max_iter=40):
         n_obs = len(x)
         pi = np.array([0.5, 0.5])
         mu = np.array([-1.0, 1.0])
         var = np.array([1.0, 1.0])
         lls = []
-        for _ in range(max_iter):
-            # 计算边际密度与对数似然
-            comp = np.vstack([pi[l] * norm_pdf(x, mu[l], var[l]) for l in range(L)])  # (L, n)
-            marg = comp.sum(axis=0)
-            ll = float(np.sum(np.log(marg)))
-            lls.append(ll)
-            # E 步：后验责任 gamma_{il}
-            gamma = comp / marg  # (L, n)
-            nk = gamma.sum(axis=1)
-            # M 步
+        for it in range(max_iter + 1):
+            # 在对数域计算边际密度与对数似然（含第 40 次更新之后的状态）
+            log_terms = np.log(pi)[None, :] - 0.5 * (
+                np.log(2.0 * np.pi * var)[None, :] + ((x[:, None] - mu[None, :]) ** 2) / var[None, :]
+            )
+            log_marg = np.logaddexp.reduce(log_terms, axis=1)
+            lls.append(float(np.sum(log_marg)))
+            if it == max_iter:
+                break
+            gamma = np.exp(log_terms - log_marg[:, None])  # (n, L)
+            nk = gamma.sum(axis=0)
             pi = nk / n_obs
-            mu = (gamma @ x) / nk
+            mu = (x @ gamma) / nk
             if tied_var:
-                pooled = np.sum(gamma * ((x[None, :] - mu[:, None]) ** 2)) / n_obs
+                pooled = np.sum(gamma * ((x[:, None] - mu[None, :]) ** 2)) / n_obs
                 var = np.full(L, pooled)
             else:
-                var = np.sum(gamma * ((x[None, :] - mu[:, None]) ** 2), axis=1) / nk
+                var = np.sum(gamma * ((x[:, None] - mu[None, :]) ** 2), axis=0) / nk
         return pi, mu, var, lls
+
+    # 同均值对称初值是 EM 的不动点但未必是局部极大值（反例验证：s=0 处对称但 ll(0.1) > ll(0.0)）
+    def sym_ll(s):
+        v = 1.0 - s * s
+        return -math.log(v) + 2.0 * math.log(
+            0.5 * (math.exp(-((1.0 - s) ** 2) / (2.0 * v)) + math.exp(-((1.0 + s) ** 2) / (2.0 * v)))
+        )
+    assert sym_ll(0.1) > sym_ll(0.0)
 
     pi7, mu7, var7, ll7 = run_em(x_data, L=2, tied_var=False, max_iter=40)
     pi8, mu8, var8, ll8 = run_em(x_data, L=2, tied_var=True, max_iter=40)
